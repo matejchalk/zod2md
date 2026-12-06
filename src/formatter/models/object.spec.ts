@@ -112,6 +112,31 @@ describe('ObjectModel', () => {
         _All properties are optional._
       `);
     });
+
+    it('should detect optional and default regardless of transforms', () => {
+      expect(
+        new ObjectModel().renderBlock(
+          z.object({
+            status: z
+              .string()
+              .optional()
+              .default('idle')
+              .transform(val => val.toLowerCase()),
+            timeout: z.number().optional().default(3_600_000),
+          }),
+          new Renderer(MODELS, {}),
+        ),
+      ).toEqualMarkdown(`
+        _Object containing the following properties:_
+
+        | Property  | Type     | Default   |
+        | :-------- | :------- | :-------- |
+        | \`status\`  | \`string\` | \`'idle'\`  |
+        | \`timeout\` | \`number\` | \`3600000\` |
+
+        _All properties are optional._
+      `);
+    });
   });
 
   describe('renderInline', () => {

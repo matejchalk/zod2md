@@ -54,7 +54,7 @@ export class ObjectModel implements IModel<
         : md.code(field.key),
       ...(hasDescription ? [field.description ?? ''] : []),
       renderer.renderSchemaInline(
-        this.#unwrapPropSchema(field.schema, renderer),
+        this.#resolvePropSchema(field.schema, renderer),
       ),
       ...(hasDefault
         ? [
@@ -90,7 +90,7 @@ export class ObjectModel implements IModel<
         ? md`${md.bold(md.code(field.key))} ${REQUIRED_ASTERISK}`
         : md.code(field.key);
       const formattedType = renderer.renderSchemaInline(
-        this.#unwrapPropSchema(field.schema, renderer),
+        this.#resolvePropSchema(field.schema, renderer),
       );
       const description = renderer.getDescription(field.schema);
       const formattedDescription = description ? ` - ${description}` : '';
@@ -108,7 +108,8 @@ export class ObjectModel implements IModel<
   ): ObjectField[] {
     if (schema instanceof z4.$ZodObject) {
       return Object.entries(schema._zod.def.shape).map(
-        ([key, propSchema]): ObjectField => {
+        ([key, propSchemaWrapped]): ObjectField => {
+          const propSchema = this.#unwrapPropSchemaV4(propSchemaWrapped);
           const defaultSchema = renderer.findInWrapperTypeV4(
             propSchema,
             v => v instanceof z4.$ZodDefault,
@@ -117,15 +118,7 @@ export class ObjectModel implements IModel<
             key,
             schema: propSchema,
             description: renderer.getDescription(propSchema) ?? '',
-            required: !(
-              this.#isOptionalOrHasDefaultV4(propSchema) ||
-              renderer.findInWrapperTypeV4(
-                propSchema,
-                v =>
-                  v instanceof z4.$ZodUnion &&
-                  v._zod.def.options.some(this.#isOptionalOrHasDefaultV4),
-              )
-            ),
+            required: this.#isRequiredV4(propSchema, renderer),
             ...(defaultSchema && {
               defaultValue: defaultSchema._zod.def.defaultValue,
             }),
@@ -135,7 +128,8 @@ export class ObjectModel implements IModel<
     }
 
     return Object.entries(schema._def.shape()).map(
-      ([key, propSchema]): ObjectField => {
+      ([key, propSchemaWrapped]): ObjectField => {
+        const propSchema = this.#unwrapPropSchemaV3(propSchemaWrapped);
         const defaultSchema = renderer.findInWrapperTypeV3(
           propSchema,
           s => s instanceof z3.ZodDefault,
@@ -158,7 +152,7 @@ export class ObjectModel implements IModel<
     return key in field;
   }
 
-  #unwrapPropSchema(
+  #resolvePropSchema(
     schema: z4.$ZodType | z3.ZodTypeAny,
     renderer: Renderer,
   ): z4.$ZodType | z3.ZodTypeAny {
@@ -166,17 +160,61 @@ export class ObjectModel implements IModel<
       return schema;
     }
     if (schema instanceof z4.$ZodOptional || schema instanceof z4.$ZodDefault) {
-      return this.#unwrapPropSchema(schema._zod.def.innerType, renderer);
+      return this.#resolvePropSchema(schema._zod.def.innerType, renderer);
     }
     if (schema instanceof z3.ZodOptional || schema instanceof z3.ZodDefault) {
-      return this.#unwrapPropSchema(schema._def.innerType, renderer);
+      return this.#resolvePropSchema(schema._def.innerType, renderer);
     }
     return schema;
   }
 
-  #isOptionalOrHasDefaultV4(schema: z4.$ZodType) {
+  #isOptionalOrHasDefaultV4(schema: z4.$ZodType): boolean {
     return (
       schema instanceof z4.$ZodOptional || schema instanceof z4.$ZodDefault
     );
+  }
+
+  #isRequiredV4(schema: z4.$ZodType, renderer: Renderer): boolean {
+    return !(
+      this.#isOptionalOrHasDefaultV4(schema) ||
+      renderer.findInWrapperTypeV4(
+        schema,
+        v =>
+          v instanceof z4.$ZodUnion &&
+          v._zod.def.options.some(this.#isOptionalOrHasDefaultV4),
+      )
+    );
+  }
+
+  #unwrapPropSchemaV4(schema: z4.$ZodType): z4.$ZodType {
+    if (schema instanceof z4.$ZodPipe) {
+      return schema._zod.def.out instanceof z4.$ZodTransform
+        ? schema._zod.def.in
+        : schema._zod.def.out;
+    }
+    if (schema instanceof z4.$ZodCatch) {
+      return schema._zod.def.innerType;
+    }
+    if (schema instanceof z4.$ZodNonOptional) {
+      return schema._zod.def.innerType instanceof z4.$ZodOptional
+        ? schema._zod.def.innerType._zod.def.innerType
+        : schema._zod.def.innerType;
+    }
+    return schema;
+  }
+
+  #unwrapPropSchemaV3(schema: z3.ZodTypeAny): z3.ZodTypeAny {
+    if (schema instanceof z3.ZodPipeline) {
+      return schema._def.out instanceof z3.ZodTransformer
+        ? schema._def.in
+        : schema._def.out;
+    }
+    if (schema instanceof z3.ZodCatch) {
+      return schema._def.innerType;
+    }
+    if (schema instanceof z3.ZodEffects) {
+      return schema._def.schema;
+    }
+    return schema;
   }
 }
